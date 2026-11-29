@@ -48,4 +48,15 @@ pub enum Error {
     /// proof was successfully generated -- by design, see
     /// circuits/verify_investor_jurisdiction.circom.
     JurisdictionNotInPolicy = 21,
+
+    /// The account already holds the most passkeys it can.
+    TooManyPasskeys = 22,
+    /// This passkey is already on the account.
+    PasskeyExists = 23,
+    PasskeyNotFound = 24,
+    /// An account cannot be left without a passkey.
+    LastPasskey = 25,
+    TooManyRecoveryCodes = 26,
+    /// The recovery code is wrong or already used.
+    UnknownRecoveryCode = 27,
 }

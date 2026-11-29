@@ -1,9 +1,12 @@
+use crate::admin::require_admin;
 use crate::api_key::ApiKey;
 use crate::error::Error;
+use crate::passkey::Passkeys;
 use crate::shortener::Shortener;
 use crate::storage::{
-    AccessPolicy, GatedLinkInfo, StorageKey, ADMIN, APIKEY_V1, BASE_URL, LAST_DISPOSABLE,
-    LAST_SHORT, LAST_TEMPORARY, PUBLIC_KEY, WEB_AUT_CREDENTIALS,
+    AccessPolicy, GatedLinkInfo, Passkey, StorageKey, ADMIN, APIKEY_V1, BASE_URL,
+    LAST_DISPOSABLE, LAST_GATED, LAST_SHORT, LAST_TEMPORARY, PASSKEYS, PUBLIC_KEY,
+    RECOVERY_CODES, WEB_AUT_CREDENTIALS,
 };
 use crate::upgrade::UpgradeableContract;
 use crate::zk_verifier::ZkVerifier;
@@ -41,44 +44,60 @@ impl LinkShortener {
     /// set_admin(env, admin_address);
     /// ```
     pub fn set_admin(e: Env, admin: Address) {
+        require_admin(&e);
         e.storage().persistent().set(&ADMIN, &admin);
     }
 
-    /// Stores the web authentication credentials and the associated public key in persistent storage.
-    ///
-    /// # Parameters
-    /// - `e`: An instance of the `Env` type, which provides access to the Stellar environment
-    ///        and storage capabilities.
-    /// - `public_key`: A `BytesN<65>` type representing the public key used for authentication,
-    ///                 which is stored persistently.
-    /// - `credentials`: A `String` containing the web authentication credentials,
-    ///                   which will also be stored persistently.
-    ///
-    /// # Functionality
-    /// - The function stores the provided `public_key` in persistent storage using the key `PUBLIC_KEY`.
-    /// - Similarly, the `credentials` are stored in persistent storage using the key `WEB_AUT_CREDENTIALS`.
-    ///
-    /// # Storage
-    /// - Both the public key and credentials are stored as persistent data, ensuring they are saved
-    ///   across sessions and remain accessible unless explicitly removed.
-    ///
-    /// # Example
-    /// ```
-    /// set_web_auth_credentials(e, public_key, credentials);
-    /// ```
-    /// Here, `e` is the Stellar environment instance, `public_key` is the user's public key,
-    /// and `credentials` contain authentication data for web access.
-    ///
-    /// # Notes
-    /// - Ensure the appropriate storage keys (`PUBLIC_KEY` and `WEB_AUT_CREDENTIALS`) are
-    ///   correctly defined before using this function.
-    /// - This function assumes that the `Env` environment and the key-value storage system
-    ///   have been properly set up.
-    pub fn set_web_auth_credentials(e: Env, public_key: BytesN<65>, credentials: String) {
-        e.storage().persistent().set(&PUBLIC_KEY, &public_key);
-        e.storage()
-            .persistent()
-            .set(&WEB_AUT_CREDENTIALS, &credentials);
+    /// Saves the account's first passkey. Admin only, and it works once:
+    /// later passkeys go through `add_passkey` or `recover_with_code`.
+    pub fn set_web_auth_credentials(
+        env: Env,
+        public_key: BytesN<65>,
+        credentials: String,
+    ) -> Result<(), Error> {
+        require_admin(&env);
+        Passkeys::set_first(&env, public_key, credentials)
+    }
+
+    /// Adds another passkey, up to five. Admin only.
+    pub fn add_passkey(env: Env, public_key: BytesN<65>, credentials: String) -> Result<(), Error> {
+        require_admin(&env);
+        Passkeys::add(&env, public_key, credentials)
+    }
+
+    /// Removes a passkey. The last one stays. Admin only.
+    pub fn remove_passkey(env: Env, public_key: BytesN<65>) -> Result<(), Error> {
+        require_admin(&env);
+        Passkeys::remove(&env, public_key)
+    }
+
+    /// The account's passkeys.
+    pub fn passkeys(env: Env) -> Vec<Passkey> {
+        Passkeys::list(&env)
+    }
+
+    /// Replaces the recovery codes with up to ten new ones, given as SHA-256
+    /// hashes. The codes themselves never reach the ledger. Admin only.
+    pub fn set_recovery_codes(env: Env, hashes: Vec<BytesN<32>>) -> Result<(), Error> {
+        require_admin(&env);
+        Passkeys::set_recovery_codes(&env, hashes)
+    }
+
+    pub fn recovery_codes_left(env: Env) -> u32 {
+        Passkeys::recovery_codes_left(&env)
+    }
+
+    /// Uses up a recovery code and adds a passkey in one step. `replace` names a
+    /// lost passkey to drop, which is needed when the account is full. Admin only.
+    pub fn recover_with_code(
+        env: Env,
+        code_hash: BytesN<32>,
+        public_key: BytesN<65>,
+        credentials: String,
+        replace: Option<BytesN<65>>,
+    ) -> Result<(), Error> {
+        require_admin(&env);
+        Passkeys::recover(&env, code_hash, public_key, credentials, replace)
     }
 
     /// Shortens a given URL using the `Shortener` utility.
@@ -102,7 +121,7 @@ impl LinkShortener {
     /// println!("{}", short_url); // Prints the shortened URL
     /// ```
     pub fn shortened(env: Env, url: String, content_type: String) -> String {
-        //env.current_contract_address().require_auth();
+        require_admin(&env);
         Shortener::shortened(env, url, content_type)
     }
 
@@ -130,7 +149,7 @@ impl LinkShortener {
     /// println!("Shortened URL: {}", shortened_url);
     /// ```
     pub fn shortened_ext(env: Env, url: String, url_code: String, content_type: String) -> String {
-        //env.current_contract_address().require_auth();
+        require_admin(&env);
         Shortener::shortened_ext(env, url, url_code, content_type)
     }
 
@@ -145,7 +164,7 @@ impl LinkShortener {
     /// - A `String` representing the generated temporary shortened URL.
     ///
     pub fn temporary_link(env: Env, url: String, content_type: String) -> String {
-        //env.current_contract_address().require_auth();
+        require_admin(&env);
         Shortener::temporary_link(env, url, content_type)
     }
 
@@ -185,6 +204,7 @@ impl LinkShortener {
         failed_attempts: u32,
         content_type: String,
     ) -> (BytesN<96>, String) {
+        require_admin(&env);
         let sk = Self::private_key_from_address(&env);
         Shortener::init_disposable_link(env, salt, failed_attempts, content_type, sk)
     }
@@ -224,7 +244,7 @@ impl LinkShortener {
         code_link: String,
         encrypted_data: String,
     ) -> Result<String, Error> {
-        //env.current_contract_address().require_auth();
+        require_admin(&env);
         Shortener::disposable_link(env, code_link, encrypted_data)
     }
 
@@ -265,6 +285,7 @@ impl LinkShortener {
         code_link: String,
         salt: Bytes,
     ) -> Result<(BytesN<96>, String), Error> {
+        require_admin(&env);
         let sk = Self::private_key_from_address(&env);
         Shortener::resolve_disposable_link(env, code_link, salt, sk)
     }
@@ -276,6 +297,7 @@ impl LinkShortener {
         policy_hash: BytesN<32>,
         vk_id: String,
     ) -> Result<String, Error> {
+        require_admin(&env);
         let policy = AccessPolicy { policy_hash, vk_id };
         Shortener::create_gated_link(env, url, content_type, policy)
     }
@@ -288,6 +310,7 @@ impl LinkShortener {
         proof_c: BytesN<96>,
         public_inputs: Vec<BytesN<32>>,
     ) -> Result<String, Error> {
+        require_admin(&env);
         let info: GatedLinkInfo = env
             .storage()
             .persistent()
@@ -312,6 +335,7 @@ impl LinkShortener {
         context_id_index: Option<u32>,
         is_member_index: Option<u32>,
     ) -> Result<(), Error> {
+        require_admin(env);
         ZkVerifier::register_verifying_key(
             env,
             vk_id,
@@ -330,6 +354,7 @@ impl LinkShortener {
     /// Delete a link from smart contract by it code
     ///
     pub fn delete_link(env: Env, code_link: String) -> Result<(), Error> {
+        require_admin(&env);
         Shortener::delete_link(env, code_link)
     }
 
@@ -372,20 +397,24 @@ impl LinkShortener {
         threshold: u32,
         duration: u32,
     ) -> Result<(), Error> {
+        require_admin(&env);
         Shortener::extend_link_ttl(env, code_link, threshold, duration)
     }
 
     /// Set API Key V1 that is a client address from Sep0010 standard
     pub fn set_api_key_v1(env: Env, key: String, access: u32, ttl: u32) -> Result<(), Error> {
+        require_admin(&env);
         ApiKey::set_api_key_v1(env, key, access, ttl)
     }
 
     /// Delete API key V1 that is a client address from Sep0010 standard
     pub fn delete_api_key_v1(env: Env, key: String) -> Result<(), Error> {
+        require_admin(&env);
         ApiKey::delete_api_key_v1(env, key)
     }
     /// Upgrade smart contract
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
+        require_admin(&env);
         UpgradeableContract::upgrade(env, new_wasm_hash)
     }
 
@@ -429,13 +458,9 @@ impl LinkShortener {
     /// - `env`: The environment context containing the storage to operate on.
     ///
     /// # Behavior
-    /// The function targets the following keys for TTL extension:
-    /// - `BASE_URL`
-    /// - `PUBLIC_KEY`
-    /// - `WEB_AUT_CREDENTIALS`
-    /// - `LAST_SHORT`
-    /// - `LAST_TEMPORARY`
-    /// - `LAST_DISPOSABLE`
+    /// It extends the contract itself, its settings, the passkeys and recovery
+    /// codes, the link counters and the API keys. Links are extended one at a
+    /// time with `extend_link_ttl`. Anyone may call it.
     ///
     /// For each key, if it exists in the persistent storage, its TTL is updated
     /// to extend its lifetime by using the maximum allowable TTL value.
@@ -455,41 +480,26 @@ impl LinkShortener {
     ///   These must be defined elsewhere in the code.
     pub fn extend_ttl(env: Env) {
         let max_ttl = env.storage().max_ttl();
+        // the contract itself and its code
+        env.storage().instance().extend_ttl(max_ttl, max_ttl);
 
-        if env.storage().persistent().has(&BASE_URL) {
-            env.storage()
-                .persistent()
-                .extend_ttl(&BASE_URL, max_ttl, max_ttl);
-        }
-        if env.storage().persistent().has(&PUBLIC_KEY) {
-            env.storage()
-                .persistent()
-                .extend_ttl(&PUBLIC_KEY, max_ttl, max_ttl);
-        }
-        if env.storage().persistent().has(&WEB_AUT_CREDENTIALS) {
-            env.storage()
-                .persistent()
-                .extend_ttl(&WEB_AUT_CREDENTIALS, max_ttl, max_ttl);
-        }
-        if env.storage().persistent().has(&LAST_SHORT) {
-            env.storage()
-                .persistent()
-                .extend_ttl(&LAST_SHORT, max_ttl, max_ttl);
-        }
-        if env.storage().persistent().has(&LAST_TEMPORARY) {
-            env.storage()
-                .persistent()
-                .extend_ttl(&LAST_TEMPORARY, max_ttl, max_ttl);
-        }
-        if env.storage().persistent().has(&LAST_DISPOSABLE) {
-            env.storage()
-                .persistent()
-                .extend_ttl(&LAST_DISPOSABLE, max_ttl, max_ttl);
-        }
-        if env.storage().persistent().has(&APIKEY_V1) {
-            env.storage()
-                .persistent()
-                .extend_ttl(&APIKEY_V1, max_ttl, max_ttl);
+        let store = env.storage().persistent();
+        for key in [
+            BASE_URL,
+            ADMIN,
+            PASSKEYS,
+            RECOVERY_CODES,
+            PUBLIC_KEY,
+            WEB_AUT_CREDENTIALS,
+            LAST_SHORT,
+            LAST_TEMPORARY,
+            LAST_DISPOSABLE,
+            LAST_GATED,
+            APIKEY_V1,
+        ] {
+            if store.has(&key) {
+                store.extend_ttl(&key, max_ttl, max_ttl);
+            }
         }
     }
 

@@ -21,6 +21,7 @@ serde-json-core = { version = "0.6.0", default-features = false }
 
 [dev-dependencies]
 soroban-sdk = { version = "27.0.0-rc.1", features = ["testutils"] }
+p256 = { version = "0.13.2", features = ["ecdsa"] }
 
 [profile.release]
 overflow-checks = true

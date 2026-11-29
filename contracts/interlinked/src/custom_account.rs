@@ -3,7 +3,7 @@ use crate::contract::LinkShortener;
 use crate::contract::LinkShortenerArgs;
 use crate::contract::LinkShortenerClient;
 use crate::error::Error;
-use crate::storage::PUBLIC_KEY;
+use crate::passkey::Passkeys;
 use soroban_sdk::auth::{Context, CustomAccountInterface};
 use soroban_sdk::crypto::Hash;
 use soroban_sdk::{contractimpl, contracttype, Bytes, BytesN, Env, Vec};
@@ -12,6 +12,8 @@ use soroban_sdk::{contractimpl, contracttype, Bytes, BytesN, Env, Vec};
 pub struct Signature {
     pub authenticator_data: Bytes,
     pub client_data_json: Bytes,
+    /// Names which of the account's passkeys signed.
+    pub public_key: BytesN<65>,
     pub signature: BytesN<64>,
 }
 
@@ -32,12 +34,16 @@ impl CustomAccountInterface for LinkShortener {
         signature: Signature,
         _auth_contexts: Vec<Context>,
     ) -> Result<(), Error> {
-        // Verify that the public key produced the signature.
-        let pk = env
-            .storage()
-            .instance()
-            .get(&PUBLIC_KEY)
-            .ok_or(Error::NotInitiated)?;
+        // Verify that the public key produced the signature. Only the account's
+        // own passkeys count.
+        let passkeys = Passkeys::list(&env);
+        if passkeys.is_empty() {
+            return Err(Error::NotInitiated);
+        }
+        if Passkeys::position(&passkeys, &signature.public_key).is_none() {
+            return Err(Error::PasskeyNotFound);
+        }
+        let pk = signature.public_key;
 
         let mut payload = Bytes::new(&env);
 

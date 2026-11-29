@@ -12,6 +12,13 @@ pub(crate) const PUBLIC_KEY: Symbol = symbol_short!("PublicKey");
 /// Creds is credentials for web auth. Value is a String of base64 encode structure
 pub(crate) const WEB_AUT_CREDENTIALS: Symbol = symbol_short!("Creds");
 
+/// Passkeys is the list of the account's passkeys. Value is a Vec<Passkey>.
+/// It replaces PublicKey and Creds, which older accounts still use.
+pub(crate) const PASSKEYS: Symbol = symbol_short!("Passkeys");
+
+/// Codes holds the SHA-256 hashes of the unused recovery codes. Value is a Vec<BytesN<32>>
+pub(crate) const RECOVERY_CODES: Symbol = symbol_short!("Codes");
+
 /// LastLink is a name of last-used name for a shortness link. Value is a Symbol
 pub(crate) const LAST_SHORT: Symbol = symbol_short!("LastLink");
 
@@ -27,6 +34,16 @@ pub(crate) const LAST_GATED: Symbol = symbol_short!("LastGate");
 /// ApiKeyV1 is a first version to support API key on the base of SEP-0010.
 /// Value is a map[api_key: String]ApiKeyV1
 pub(crate) const APIKEY_V1: Symbol = symbol_short!("ApiKeyV1");
+
+/// One way to sign in to the account.
+#[contracttype]
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct Passkey {
+    /// secp256r1 public key, SEC-1 encoded. It names the passkey.
+    pub public_key: BytesN<65>,
+    /// base64 encoded web auth credential
+    pub credential: String,
+}
 
 #[contracttype]
 #[derive(Debug, Clone, Eq, PartialEq)]

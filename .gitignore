@@ -1,3 +1,4 @@
 /.idea/
 /contracts/interlinked/target/
 /privacy-gateway/target/
+/contracts/multi-tenancy/target/
